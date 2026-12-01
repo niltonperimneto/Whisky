@@ -522,6 +522,16 @@ public class Wine {
             to: &wineEnvironment, executable: url, bottleURL: bottle.url,
             runtime: bottle.settings.runtime, requestsGameMode: programSettings?.requestsGameMode == true
         )
+        // Games started from the Steam client read this file rather than their
+        // own settings, so it has to be current before Steam can launch one.
+        if url.lastPathComponent.caseInsensitiveCompare("steam.exe") == .orderedSame,
+           GameModeLaunchPolicy.isAvailable(for: bottle.settings.runtime, steam: true) {
+            do {
+                try GameModeLaunchPolicy.writeSteamPolicies(in: bottle.url, runtime: bottle.settings.runtime)
+            } catch {
+                fileHandle.write(line: "Steam launch policies not refreshed: \(error.localizedDescription)")
+            }
+        }
 
         let steamHelper = prepareSteamHelper(for: url, bottle: bottle, plan: graphicsPlan, log: fileHandle)
         if steamHelper != nil {
