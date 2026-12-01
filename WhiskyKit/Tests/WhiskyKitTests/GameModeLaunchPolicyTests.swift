@@ -72,4 +72,64 @@ struct GameModeLaunchPolicyTests {
         #expect(GameModeLaunchPolicy.executablePaths(target, in: root)
             .contains("c:/Steam/Grand Theft Auto V/bin/GTA5.exe"))
     }
+
+    /// A bottle with Steam and two installed games: SADX (GameDB profile) and
+    /// a game the GameDB does not know.
+    private func makeSteamBottle() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let steamRoot = root.appending(path: "drive_c/Program Files (x86)/Steam")
+        let steamApps = steamRoot.appending(path: "steamapps")
+        try FileManager.default.createDirectory(at: steamApps, withIntermediateDirectories: true)
+        try Data().write(to: steamRoot.appending(path: "steam.exe"))
+        for (appID, name, folder, exe) in [
+            (71250, "Sonic Adventure DX", "Sonic Adventure DX", "sonic.exe"),
+            (999_999, "Unprofiled Game", "Unprofiled Game", "game1.exe")
+        ] {
+            let install = steamApps.appending(path: "common").appending(path: folder)
+            try FileManager.default.createDirectory(at: install, withIntermediateDirectories: true)
+            try Data().write(to: install.appending(path: exe))
+            try Data("""
+            "AppState"
+            {
+                "appid"        "\(appID)"
+                "name"        "\(name)"
+                "installdir"        "\(folder)"
+                "StateFlags"        "4"
+            }
+            """.utf8).write(to: steamApps.appending(path: "appmanifest_\(appID).acf"))
+        }
+        return root
+    }
+
+    @Test func steamSessionCarriesTheGameProfileToSteamLaunchedProcesses() throws {
+        let bottle = try makeSteamBottle()
+        defer { try? FileManager.default.removeItem(at: bottle) }
+        let install = bottle.appending(path: "drive_c/Program Files (x86)/Steam/steamapps/common/Sonic Adventure DX")
+
+        let session = GameModeLaunchPolicy.steamSessionSettings(appID: 71250, installURL: install, bottleURL: bottle)
+
+        #expect(session.environment == ["WINE_SMC_HOOK_FIX": "1"])
+        #expect(session.dllOverrides == "d3d8=b")
+    }
+
+    @MainActor
+    @Test func policyFileListsProfiledGamesWithoutForcingGameMode() throws {
+        let bottle = try makeSteamBottle()
+        defer { try? FileManager.default.removeItem(at: bottle) }
+
+        try GameModeLaunchPolicy.writeSteamPolicies(in: bottle, runtime: nil)
+
+        let data = try Data(contentsOf: bottle.appending(path: "WhiskyGameModePolicy.json"))
+        let file = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let policies = try #require(file["policies"] as? [[String: Any]])
+        #expect(file["schemaVersion"] as? Int == 1)
+        #expect(policies.count == 1)
+        let sadx = try #require(policies.first)
+        #expect(sadx["id"] as? String == "steam-71250")
+        #expect(sadx["steamAppID"] as? Int == 71250)
+        #expect(sadx["dllOverrides"] as? String == "d3d8=b")
+        #expect((sadx["environment"] as? [String: String])?["WINE_SMC_HOOK_FIX"] == "1")
+        // Game Mode was not chosen for this game, so the runtime must inherit it.
+        #expect(sadx["gameMode"] == nil)
+    }
 }

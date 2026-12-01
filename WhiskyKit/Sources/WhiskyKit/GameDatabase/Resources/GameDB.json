@@ -6257,6 +6257,68 @@
         "lastUpdated": "2026-04-30T00:00:00Z",
         "referenceURL": "https://github.com/whisky-app/whisky/issues/1119"
       }
+    },
+    {
+      "id": "sonic-adventure-dx",
+      "title": "Sonic Adventure DX",
+      "aliases": [
+        "SADX",
+        "Sonic Adventure DX: Director's Cut"
+      ],
+      "subtitle": "SEGA",
+      "store": "steam",
+      "steamAppId": 71250,
+      "rating": "playable",
+      "exeNames": [
+        "sonic.exe",
+        "SAModManager.exe"
+      ],
+      "pathPatterns": [
+        "sonic adventure dx"
+      ],
+      "antiCheat": null,
+      "constraints": {
+        "cpuArchitectures": [
+          "arm64"
+        ],
+        "minMacOSVersion": "14.0.0",
+        "minWineVersion": "10.0"
+      },
+      "variants": [
+        {
+          "id": "mod-loader",
+          "label": "Recommended (SA Mod Loader)",
+          "isDefault": true,
+          "whenToUse": "Use for the SADX Mod Installer (2004) conversion with SA Mod Manager mods",
+          "rationale": [
+            "d3d8=b keeps the 2004 game on SA Mod Loader's D3D8-to-D3D9 backend (RenderBackend 1); with DXVK's native d3d8 that backend never loads and the game exits during Direct3D setup",
+            "SA Mod Loader's FunctionHook::Original() rewrites the start of a hooked game function around every call; under Rosetta each write discards and retranslates it (about 18 FPS instead of 60 with Dreamcast Conversion on an A18 Pro)",
+            "WINE_SMC_HOOK_FIX=1 makes the runtime convert those call sites to a trampoline when the mod DLLs load"
+          ],
+          "settings": {},
+          "environmentVariables": {
+            "WINE_SMC_HOOK_FIX": "1"
+          },
+          "dllOverrides": [
+            {
+              "dllName": "d3d8",
+              "mode": "b"
+            }
+          ],
+          "winetricksVerbs": []
+        }
+      ],
+      "notes": [
+        "Started from the Steam client, the game inherits Steam's environment; Whisky passes this profile to it through the bottle's Steam launch policy, which needs a runtime that supports policy DLL overrides.",
+        "Also matches SAModManager.exe, whose games inherit its environment."
+      ],
+      "knownIssues": [],
+      "provenance": {
+        "source": "community-reference",
+        "author": "Whisky Community",
+        "lastUpdated": "2026-12-01T00:00:00Z",
+        "referenceURL": "https://store.steampowered.com/app/71250/Sonic_Adventure_DX/"
+      }
     }
   ]
 }

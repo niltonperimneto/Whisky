@@ -84,21 +84,71 @@ public enum GameModeLaunchPolicy {
         let id: String
         let steamAppID: Int
         let executablePaths: [String]
-        let gameMode = true
+        /// `nil` leaves Game Mode to whatever the process inherits.
+        let gameMode: Bool?
         let gameModeBundleLoader: String?
+        /// Applied to every process of the app's Steam session; the runtime
+        /// drops keys outside its own allowlist.
+        let environment: [String: String]?
+        /// `WINEDLLOVERRIDES` entries appended to the inherited value, so each
+        /// replaces Steam's setting for that DLL.
+        let dllOverrides: String?
+    }
+
+    /// Environment keys a runtime's child launch policy accepts
+    /// (`environment_key_allowed` in winecx `dlls/ntdll/unix/child_policy.c`).
+    static let policyEnvironmentKeys: Set<String> = [
+        "MTL_HUD_ENABLED", "D3DM_ENABLE_METALFX", "METAL_CAPTURE_ENABLED",
+        "MTL_DEBUG_LAYER", "D3DM_VALIDATION", "D3DM_SUPPORT_DXR",
+        "D3DM_FORCE_D3D11", "D3DM_MTL4", "DXVK_ASYNC", "DXVK_HUD",
+        "WINEESYNC", "WINEMSYNC", "WINED3DMETAL", "WINEDXMT",
+        "WHISKY_DISABLE_APP_NAP", "WINE_SMC_HOOK_FIX"
+    ]
+
+    /// What a game started from the Steam client needs but cannot get any other
+    /// way: it inherits Steam's environment, so its own program settings and
+    /// GameDB profile never reach it. Computed the way a Whisky-started Steam
+    /// launch plans the game (``LaunchResolver``), from the GameDB variant and
+    /// the user's overrides for the game's executables.
+    static func steamSessionSettings(
+        appID: Int, installURL: URL, bottleURL: URL
+    ) -> (environment: [String: String], dllOverrides: String?) {
+        let candidates = SteamLibrary.executableURLs(under: installURL).map { url in
+            ProgramOverrideCandidate(
+                url: url, overrides: Program.persistedOverrides(for: url, bottleURL: bottleURL) ?? ProgramOverrides()
+            )
+        }
+        let plan = LaunchResolver.plan(
+            steamAppId: appID, userOverrides: SteamLibrary.preferredOverrides(among: candidates)
+        )
+        let environment = plan.gameProfileEnvironment.filter { policyEnvironmentKeys.contains($0.key) }
+        let overrides = (plan.overrides.dllOverrides ?? [])
+            .filter { entry in
+                !entry.dllName.isEmpty && entry.dllName.allSatisfy { $0.isLetter || $0.isNumber || "_.-".contains($0) }
+            }
+            .map { "\($0.dllName)=\($0.mode.rawValue)" }
+            .joined(separator: ";")
+        return (environment, overrides.isEmpty ? nil : overrides)
     }
 
     @MainActor
     static func writeSteamPolicies(in bottleURL: URL, runtime: String?) throws {
         let records = GameRecordStore(bottleURL: bottleURL).records()
         let policies = SteamLibrary.enumerate(bottleURL: bottleURL).compactMap { game -> SteamPolicy? in
-            guard let relativePath = records[.steam(appID: game.appId)]?.gameModeExecutable,
-                  let executable = steamExecutables(in: game.installURL).first(where: { $0.path == relativePath })
-            else { return nil }
+            let executable = records[.steam(appID: game.appId)]?.gameModeExecutable.flatMap { relativePath in
+                steamExecutables(in: game.installURL).first(where: { $0.path == relativePath })
+            }
+            let session = steamSessionSettings(appID: game.appId, installURL: game.installURL, bottleURL: bottleURL)
+            guard executable != nil || !session.environment.isEmpty || session.dllOverrides != nil else { return nil }
             return SteamPolicy(
                 id: "steam-\(game.appId)", steamAppID: game.appId,
-                executablePaths: executablePaths(executable.url, in: bottleURL),
-                gameModeBundleLoader: bundleLoader(for: executable.url, runtime: runtime, title: game.name)?.path
+                executablePaths: executable.map { executablePaths($0.url, in: bottleURL) } ?? [],
+                gameMode: executable == nil ? nil : true,
+                gameModeBundleLoader: executable.flatMap {
+                    bundleLoader(for: $0.url, runtime: runtime, title: game.name)?.path
+                },
+                environment: session.environment.isEmpty ? nil : session.environment,
+                dllOverrides: session.dllOverrides
             )
         }.sorted { $0.steamAppID < $1.steamAppID }
         let data = try JSONEncoder().encode(PolicyFile(policies: policies))
